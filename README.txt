@@ -1,5 +1,5 @@
 === SCSS Happy Compiler - Compile SCSS to CSS & Automatic Enqueue ===
-Contributors: ChatGPT, Happy Monkey
+Contributors: Happy Monkey, fuchsws
 Donate link:
 Tags: css, scss, sass
 Requires at least: 4.0
@@ -10,6 +10,8 @@ License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
 Compile your SCSS code to CSS files and enqueue them automatically. Choose when and how to compile.
+
+This fork is maintained by fuchsws. The original plugin author is Happy Monkey.
 
 == Description ==
 
