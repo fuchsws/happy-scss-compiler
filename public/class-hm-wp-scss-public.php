@@ -2,8 +2,7 @@
 
 require_once plugin_dir_path( __DIR__ ) . 'includes/scssphp/scss.inc.php';
 use ScssPhp\ScssPhp\Compiler;
-use ScssPhp\ScssPhp\Formatter;
-use ScssPhp\ScssPhp\SourceMap\SourceMapGenerator;
+use ScssPhp\ScssPhp\OutputStyle;
 
 class Hm_Wp_Scss_Public {
 
@@ -109,13 +108,15 @@ class Hm_Wp_Scss_Public {
 			        if( is_dir( $path_css ) )
 			        {
 						$url_css = $this->getFileUrlFromPath($path_css);
-				        foreach( scandir( $path_css ) as $file )
+						if ( false === $url_css ) continue;
+				        foreach( (array) @scandir( $path_css ) as $file )
 				        {
 
 					        if( $this->getFileExtension($file) == 'css' )
 					        {
 						        $i++;
-						        wp_enqueue_style( $this->getFilename($file, 'css') . "-$i", $url_css . $file, array(), filemtime($path_css.$file), 'all' );
+						        $mtime = @filemtime( $path_css . $file );
+							        wp_enqueue_style( $this->getFilename($file, 'css') . "-$i", $url_css . $file, array(), $mtime ? $mtime : $this->version, 'all' );
 					        }
 				        }
 			        }
@@ -164,8 +165,8 @@ class Hm_Wp_Scss_Public {
                 $formatter = get_option('hm_wp_scss__compilation_mode');
                 if( $formatter == "" )
                     $formatter = 'Compressed';
-                $formatterClass = "ScssPhp\ScssPhp\Formatter\\$formatter";
-                $compiler->setFormatter(new $formatterClass());
+                $formatter = in_array( $formatter, [ 'Expanded', 'Compressed' ], true ) ? $formatter : 'Compressed';
+                $compiler->setOutputStyle( $formatter === 'Expanded' ? OutputStyle::EXPANDED : OutputStyle::COMPRESSED );
     
                 $filesScssList = $this->findAllFiles( $path_scss );
                 
@@ -182,7 +183,8 @@ class Hm_Wp_Scss_Public {
                     {
                         if( $this->getFileExtension( $filePath ) == 'scss' ):
     
-                            preg_match_all('%@import.*[\'"]{1}([^://;]+)[\'"]{1}.*;%', file_get_contents( $filePath ), $matches);
+                            $source = @file_get_contents( $filePath );
+                            preg_match_all('%@import.*[\'"]{1}([^://;]+)[\'"]{1}.*;%', $source === false ? '' : $source, $matches);
                             
                             $filesLinked[$filePath] = [
                                 'includes'  => $matches[1],
@@ -263,7 +265,7 @@ class Hm_Wp_Scss_Public {
                                 $fileFolders = $this->getFilePath($file_path);     //       /root/to/theme/assets/scss
                                 $fileFoldersCss = str_replace(substr($path_scss, 0, -1), substr($path_css, 0, -1), $fileFolders );  //      /root/to/theme/assets/css
                                 if( !is_dir($fileFoldersCss) )
-                                    mkdir( $fileFoldersCss, 0755, true );
+                                    @mkdir( $fileFoldersCss, 0755, true );
 
                                 // CSS file creation
                                 $fileCssPath = $this->getCssPathFromScssPath($file_path, $path_scss, $path_css);    //      /root/to/theme/assets/css/c_footer.css
@@ -274,8 +276,8 @@ class Hm_Wp_Scss_Public {
                                     $fileMapPath = $fileCssPath . '.map';
                                     $compiler->setSourceMap(Compiler::SOURCE_MAP_FILE);
                                     $compiler->setSourceMapOptions([
-                                        'sourceMapWriteTo' => $fileMapPath,
-                                        'sourceMapFilename' => $fileCssPath,
+                                        'sourceMapURL' => basename( $fileMapPath ),
+                                        'sourceMapFilename' => basename( $fileCssPath ),
                                         'sourceMapBasepath' => ABSPATH,
                                         'sourceRoot' => '/',
                                     ]);
@@ -284,11 +286,22 @@ class Hm_Wp_Scss_Public {
                                 // Saving in file
                                 try
                                 {
+                                    if ( ! is_readable( $file_path ) || ! is_writable( dirname( $fileCssPath ) ) ) {
+                                        throw new RuntimeException( 'Unable to read the SCSS file or write to the CSS directory.' );
+                                    }
                                     $compiler->setImportPaths(dirname($file_path));
-                                    $result = $compiler->compile(file_get_contents($file_path));
-                                    file_put_contents($fileCssPath, $result);
+                                    $compilation = $compiler->compileFile( $file_path );
+                                    $result = $compilation->getCss();
+                                    if ( get_option('hm_wp_scss__source_map_file') == '1' && null !== $compilation->getSourceMap() ) {
+                                        if ( false === @file_put_contents( $fileMapPath, $compilation->getSourceMap(), LOCK_EX ) ) {
+                                            throw new RuntimeException( 'Unable to write the generated source map.' );
+                                        }
+                                    }
+                                    if ( false === @file_put_contents($fileCssPath, $result, LOCK_EX) ) {
+                                        throw new RuntimeException( 'Unable to write the generated CSS file.' );
+                                    }
                                 }
-                                catch( Exception $e )
+                                catch( Throwable $e )
                                 {
                                     $this->error = $this->errorString . $filename . ' -- ERROR: ' . $e->getMessage();
                                     add_action( 'admin_notices', [$this,'admin_notice__error'] );
@@ -336,37 +349,49 @@ class Hm_Wp_Scss_Public {
         
         // Simple paths
         if(
-            ( $option_scss = get_option('hm_wp_scss__scss_location') ) && $option_scss != ""
+            is_string( $option_scss = get_option('hm_wp_scss__scss_location') ) && $option_scss !== ''
             && 
-            ( $option_css = get_option('hm_wp_scss__css_location') ) && $option_css != ""
+            is_string( $option_css = get_option('hm_wp_scss__css_location') ) && $option_css !== ''
         ){
             if(
-                is_dir( $simple_path_scss = get_stylesheet_directory() . $option_scss ) &&
-                is_dir( $simple_path_css = get_stylesheet_directory() . $option_css )
+                is_dir( $simple_path_scss = $this->normalizePath( get_stylesheet_directory() . '/' . $option_scss ) ) &&
+                is_dir( $simple_path_css = $this->normalizePath( get_stylesheet_directory() . '/' . $option_css ) )
             ){
                 $paths[] = [$simple_path_scss, $simple_path_css];
             }
         }
         // Advanced paths
         if(
-            ( $option_adv_scss = get_option('hm_wp_scss__adv_path_scss') ) && $option_adv_scss != ""
+            is_string( $option_adv_scss = get_option('hm_wp_scss__adv_path_scss') ) && $option_adv_scss !== ''
             && 
-            ( $option_adv_css = get_option('hm_wp_scss__adv_path_css') ) && $option_adv_css != ""
+            is_string( $option_adv_css = get_option('hm_wp_scss__adv_path_css') ) && $option_adv_css !== ''
         ){
             $option_scss_paths  = explode("\n", trim( $option_adv_scss ));
             $option_css_paths   = explode("\n", trim( $option_adv_css ));
 
-            for( $i=0; $i<count($option_scss_paths); $i++ )
+            for( $i=0; $i<count($option_scss_paths) && isset( $option_css_paths[$i] ); $i++ )
             {
+                $scss_candidate = $this->normalizePath( ABSPATH . '/' . ltrim( trim( $option_scss_paths[$i] ), '/' ) );
+                $css_candidate  = $this->normalizePath( ABSPATH . '/' . ltrim( trim( $option_css_paths[$i] ), '/' ) );
                 if(
-                    is_dir( $adv_path_scss = substr(ABSPATH, 0, -1) . trim( $option_scss_paths[$i] ) ) &&
-                    is_dir( $adv_path_css = substr(ABSPATH, 0, -1) . trim( $option_css_paths[$i] ) )
+                    $scss_candidate && $css_candidate &&
+                    is_dir( $adv_path_scss = $scss_candidate ) &&
+                    is_dir( $adv_path_css = $css_candidate )
                 ){
                     $paths[] = [$adv_path_scss, $adv_path_css];
                 }
             }
         }
         return $paths;
+    }
+    private function normalizePath( $path )
+    {
+        $root = realpath( ABSPATH );
+        $real = realpath( $path );
+        if ( ! $root || ! $real ) return false;
+        $root = rtrim( wp_normalize_path( $root ), '/' ) . '/';
+        $real = wp_normalize_path( $real );
+        return strpos( $real . '/', $root ) === 0 ? rtrim( $real, '/' ) . '/' : false;
     }
     private function scssHasChanged()
     {
@@ -379,18 +404,17 @@ class Hm_Wp_Scss_Public {
                 
                 if( is_dir( $path_scss ) && is_dir( $path_css ) )
                 {
-                    foreach( scandir( $path_scss ) as $file )
+                    foreach( $this->findAllFiles( $path_scss ) as $scss_file )
                     {
-                        $ext = $this->getFileExtension($file);
+                        $ext = $this->getFileExtension($scss_file);
         
                         if( $ext == 'scss' )
                         {
-                            $filename = basename( $file, $ext );
-                            $fileCssPath = $path_css . $filename . 'css';
+                            $fileCssPath = $this->getCssPathFromScssPath( $scss_file, $path_scss, $path_css );
         
-                            if( !file_exists($path_css . $filename . 'css') )
+                            if( !file_exists($fileCssPath) )
                                 return true;
-                            elseif( filemtime($path_scss . $filename . 'scss') > filemtime($path_css . $filename . 'css' ) )
+                            elseif( @filemtime($scss_file) > @filemtime($fileCssPath) )
                                 return true;
                         }
                     }
@@ -404,7 +428,7 @@ class Hm_Wp_Scss_Public {
     {
         if( !file_exists($_fileCss) )
             return true;
-        elseif( filemtime($_fileScss) > filemtime($_fileCss) )
+        elseif( @filemtime($_fileScss) > @filemtime($_fileCss) )
             return true;
         return false;
     }
@@ -414,17 +438,21 @@ class Hm_Wp_Scss_Public {
     }
     private function findAllFiles($dir)
     {
-        $root = scandir($dir);
+        $result = [];
+        $root = @scandir($dir);
+        if ( ! is_array( $root ) ) return $result;
         foreach($root as $value)
         {
             if($value === '.' || $value === '..') {continue;}
-            if( is_file("$dir/$value") )
+            $entry = "$dir/$value";
+            if ( is_link( $entry ) ) continue;
+            if( is_file( $entry ) )
             {
-                $result[] = str_replace('//', '/', "$dir/$value");
+                $result[] = str_replace('//', '/', $entry);
                 continue;
             }
 
-            if( is_array( $folders = $this->findAllFiles("$dir/$value") ) && count( $folders ) )
+            if( is_dir( $entry ) && is_array( $folders = $this->findAllFiles( $entry ) ) && count( $folders ) )
             {
                 foreach($folders as $value)
                 {
@@ -446,12 +474,18 @@ class Hm_Wp_Scss_Public {
     }
 	private function getFileUrlFromPath( $_filePath )
 	{
-		$paths = explode('wp-content/', $_filePath);
-		return '/wp-content/' . $paths[1];
+		$content_path = realpath( WP_CONTENT_DIR );
+		$file_path = realpath( $_filePath );
+		if ( ! $content_path || ! $file_path ) return false;
+		$content_path = rtrim( wp_normalize_path( $content_path ), '/' ) . '/';
+		$file_path = wp_normalize_path( $file_path );
+		if ( strpos( $file_path . '/', $content_path ) !== 0 ) return false;
+		$relative_path = ltrim( substr( $file_path, strlen( $content_path ) ), '/' );
+		return trailingslashit( content_url() ) . str_replace( '\\', '/', $relative_path ) . '/';
 	}
     private function getFilename( $_filePath, $_ext )
     {
-        return substr(basename( $_filePath, $_ext ), 0, -1);
+        return basename( $_filePath, '.' . ltrim( $_ext, '.' ) );
     }
     private function v($_v, $_t=null)
     {

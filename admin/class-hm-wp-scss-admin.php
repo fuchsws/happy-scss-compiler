@@ -4,6 +4,7 @@ class Hm_Wp_Scss_Admin {
 
     private $plugin_name;
     private $version;
+    private $error = '';
 
     /*
      * For easier overriding we declared the keys
@@ -16,6 +17,7 @@ class Hm_Wp_Scss_Admin {
     private $settings_tab4_key = 'smart_compiler';
     private $title_icon = '<span class="dashicons dashicons-saved"></span>';
     private $tabs = [];
+    private $plugin_settings_tabs = [];
 
     /*
      * Fired during plugins_loaded (very very early),
@@ -306,27 +308,27 @@ class Hm_Wp_Scss_Admin {
     /**
      * Notice an error
      */
-    function admin_notice__error( $_string ) {
+    function admin_notice__error( $_string = '' ) {
         $class = 'notice notice-error';
         printf( '<div class="%1$s"><p><strong>%2$s</strong>%3$s</p></div>', esc_attr( $class ), esc_html( $_string ), esc_html( $this->error ) );
     }
-    function admin_notice__error_scss( $_string ) {
+    function admin_notice__error_scss( $_string = '' ) {
         $class = 'notice notice-error';
         printf( '<div class="%1$s"><p><strong>%2$s</strong>%3$s</p></div>', esc_attr( $class ), 'Your SCSS folder doesn\'t exist in your active theme.', esc_html( $this->error ) );
     }
-    function admin_notice__error_css( $_string ) {
+    function admin_notice__error_css( $_string = '' ) {
         $class = 'notice notice-error';
         printf( '<div class="%1$s"><p><strong>%2$s</strong>%3$s</p></div>', esc_attr( $class ), 'Your CSS folder doesn\'t exist in your active theme.', esc_html( $this->error ) );
     }
-    function admin_notice__import_ok( $_string ) {
+    function admin_notice__import_ok( $_string = '' ) {
         $class = 'notice notice-success';
         printf( '<div class="%1$s"><p><strong>%2$s</strong>%3$s</p></div>', esc_attr( $class ), 'Settings have been successfully imported.', '' );
     }
-    function admin_notice__import_no( $_string ) {
+    function admin_notice__import_no( $_string = '' ) {
         $class = 'notice notice-error';
         printf( '<div class="%1$s"><p><strong>%2$s</strong>%3$s</p></div>', esc_attr( $class ), 'Settings have not been imported. Check your file and try again.', esc_html( $this->error ) );
     }
-    function admin_notice__import_ext( $_string ) {
+    function admin_notice__import_ext( $_string = '' ) {
         $class = 'notice notice-error';
         printf( '<div class="%1$s"><p><strong>%2$s</strong>%3$s</p></div>', esc_attr( $class ), 'Settings file must be a .json file downloaded previously from this plugin.', esc_html( $this->error ) );
     }
@@ -336,19 +338,22 @@ class Hm_Wp_Scss_Admin {
     **/
     public function advanced_paths()
     {
+      $this->authorize_admin_action( 'happy_scss_advanced_paths' );
       $options = ["hm_wp_scss__adv_path_scss", "hm_wp_scss__adv_path_css"];
       foreach( $options as $optionName )
       {
+        $value = isset( $_POST[$optionName] ) && is_string( $_POST[$optionName] ) ? sanitize_textarea_field( wp_unslash( $_POST[$optionName] ) ) : '';
         if( get_option( $optionName ) === false )
         {
-          add_option($optionName, $_POST[$optionName], '', 1 );
+          add_option($optionName, $value, '', 1 );
         }
         else
         {
-          update_option( $optionName, $_POST[$optionName], 1 );
+          update_option( $optionName, $value, 1 );
         }
       }
-      wp_redirect( admin_url( 'options-general.php?page=happy-scss-compiler&tab=advanced_paths' ) );
+      wp_safe_redirect( admin_url( 'options-general.php?page=happy-scss-compiler&tab=advanced_paths' ) );
+      exit;
     }
 
     /**
@@ -356,13 +361,16 @@ class Hm_Wp_Scss_Admin {
      **/
     public function smart_compiler()
     {
+        $this->authorize_admin_action( 'happy_scss_smart_compiler' );
         $optionName = "hm_wp_scss__smart_compiler";
+        $value = isset( $_POST[$optionName] ) ? sanitize_text_field( wp_unslash( $_POST[$optionName] ) ) : '';
         if( get_option( $optionName ) === false )
-            add_option($optionName, $_POST[$optionName], '', 1 );
+            add_option($optionName, $value, '', 1 );
         else
-            update_option( $optionName, $_POST[$optionName], 1 );
+            update_option( $optionName, $value, 1 );
 
-        wp_redirect( admin_url( 'options-general.php?page=happy-scss-compiler&tab=smart_compiler' ) );
+        wp_safe_redirect( admin_url( 'options-general.php?page=happy-scss-compiler&tab=smart_compiler' ) );
+        exit;
     }
 
     /**
@@ -370,39 +378,63 @@ class Hm_Wp_Scss_Admin {
      **/
     public function dl_settings()
     {
+      $this->authorize_admin_action( 'happy_scss_export_settings' );
       global $wpdb;
       $options = $wpdb->get_results( "SELECT * FROM $wpdb->options WHERE option_name LIKE 'hm_wp_scss_%'" );
       $filename = "happywpscss-settings-" . sanitize_title(get_bloginfo('name')) . ".json";
       header("Content-disposition: attachment; filename=$filename");
       header('Content-type: application/json');
       header('Pragma: no-cache');
-      echo json_encode($options);
+      echo wp_json_encode($options);
+      exit;
     }
     /**
      * Import settings
      **/
     public function import_settings()
     {
+      $this->authorize_admin_action( 'happy_scss_import_settings' );
       $redirect_urls = [
         'yes' => '/options-general.php?page=happy-scss-compiler&import=yes',
         'no' => '/options-general.php?page=happy-scss-compiler&tab=import_export&import=no',
         'ext' => '/options-general.php?page=happy-scss-compiler&tab=import_export&import=ext',
       ];
       $changed = 'no';
-      if(!empty($_FILES['import_field']["tmp_name"]) && is_array( $options = json_decode(file_get_contents($_FILES['import_field']['tmp_name'])) ) )
+      $upload = isset( $_FILES['import_field'] ) && is_array( $_FILES['import_field'] ) ? $_FILES['import_field'] : [];
+      $tmp_name = isset( $upload['tmp_name'] ) && is_string( $upload['tmp_name'] ) ? $upload['tmp_name'] : '';
+      $valid_upload = isset( $upload['error'] ) && UPLOAD_ERR_OK === (int) $upload['error'] && $tmp_name && is_uploaded_file( $tmp_name ) && isset( $upload['size'] ) && (int) $upload['size'] <= 1024 * 1024;
+      $allowed_options = [ 'hm_wp_scss__scss_location', 'hm_wp_scss__css_location', 'hm_wp_scss__compilation_time', 'hm_wp_scss__compilation_mode', 'hm_wp_scss__source_map_file', 'hm_wp_scss__errors_display', 'hm_wp_scss__no_compilation_underscore', 'hm_wp_scss__enqueuing', 'hm_wp_scss__adv_path_scss', 'hm_wp_scss__adv_path_css' ];
+      $options = $valid_upload ? json_decode( file_get_contents( $tmp_name ) ) : null;
+      if ( is_array( $options ) )
       {
         foreach( $options as $option )
         {
-          // Check if this is a real plugin option
-          if( preg_match( '#^hm_wp_scss_(.+)#', $option->option_name ) )
+          if ( ! is_object( $option ) || ! isset( $option->option_name, $option->option_value ) || ! is_string( $option->option_name ) || ! in_array( $option->option_name, $allowed_options, true ) ) continue;
+          $value = $option->option_value;
+          if ( in_array( $option->option_name, [ 'hm_wp_scss__adv_path_scss', 'hm_wp_scss__adv_path_css' ], true ) ) {
+            if ( ! is_string( $value ) ) continue;
+            $value = sanitize_textarea_field( $value );
+          } elseif ( in_array( $option->option_name, [ 'hm_wp_scss__scss_location', 'hm_wp_scss__css_location' ], true ) ) {
+            if ( ! is_string( $value ) || strpos( $value, '..' ) !== false ) continue;
+            $value = sanitize_text_field( $value );
+          } elseif ( $option->option_name === 'hm_wp_scss__compilation_time' ) {
+            if ( ! in_array( $value, [ 'Always', 'When SCSS has changed', 'If Logged In', 'If Admin Logged In' ], true ) ) continue;
+          } elseif ( $option->option_name === 'hm_wp_scss__compilation_mode' ) {
+            if ( ! in_array( $value, [ 'Expanded', 'Compressed' ], true ) ) continue;
+          } elseif ( $option->option_name === 'hm_wp_scss__errors_display' ) {
+            if ( ! in_array( $value, [ 'Always', 'If Debug Mode of Wordpress is true', 'If Logged In', 'If Admin Logged In', 'Never', 'Never, even in Back Office' ], true ) ) continue;
+          } elseif ( in_array( $option->option_name, [ 'hm_wp_scss__source_map_file', 'hm_wp_scss__no_compilation_underscore', 'hm_wp_scss__enqueuing' ], true ) ) {
+            $value = $value ? '1' : '0';
+          } elseif ( is_array( $value ) || is_object( $value ) ) continue;
+          if( in_array( $option->option_name, $allowed_options, true ) )
           {
             if( get_option( $option->option_name ) === false )
             {
-              add_option( $option->option_name, $option->option_value, '', $option->autoload );
+              add_option( $option->option_name, $value );
             }
             else
             {
-              update_option( $option->option_name, $option->option_value, $option->autoload );
+              update_option( $option->option_name, $value );
             }
             $changed = 'yes';
           }
@@ -410,11 +442,18 @@ class Hm_Wp_Scss_Admin {
       }
       else
       {
-        if( pathinfo($_FILES['import_field']["tmp_name"], PATHINFO_EXTENSION) != 'json' )
+        if ( $tmp_name && pathinfo( isset( $upload['name'] ) ? $upload['name'] : '', PATHINFO_EXTENSION ) !== 'json' )
           $changed = 'ext';
       }
-      wp_redirect( admin_url( $redirect_urls[$changed] ) );
+      wp_safe_redirect( admin_url( $redirect_urls[$changed] ) );
+      exit;
       return $changed;
+    }
+
+    private function authorize_admin_action( $nonce_action )
+    {
+        if ( ! current_user_can( 'manage_options' ) ) wp_die( esc_html__( 'You are not allowed to perform this action.', 'happy-scss-compiler' ), 403 );
+        check_admin_referer( $nonce_action );
     }
 
     /**
@@ -493,7 +532,6 @@ body a:hover {
     public function plugin_options_tabs() {
       $current_tab = isset( $_GET['tab'] ) ? $_GET['tab'] : $this->settings_tab1_key;
 
-      screen_icon();
       echo '<h2 class="nav-tab-wrapper">';
       foreach ( $this->plugin_settings_tabs as $tab_key => $tab_caption ) {
         $active = $current_tab == $tab_key ? 'nav-tab-active' : '';

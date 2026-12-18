@@ -1,11 +1,11 @@
 === SCSS Happy Compiler - Compile SCSS to CSS & Automatic Enqueue ===
-Contributors: Happy Monkey
+Contributors: ChatGPT, Happy Monkey
 Donate link:
 Tags: css, scss, sass
 Requires at least: 4.0
-Tested up to: 6.1
-Stable tag: 1.3.10
-Requires PHP: 7.0
+Tested up to: 7.2
+Stable tag: 2.0
+Requires PHP: 8.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -92,6 +92,16 @@ This section describes how to install the plugin and get it working.
 3. Import / Export settings
 
 == Changelog ==
+
+= 2.0 =
+Upgrade the bundled scssphp compiler to 2.1.0 and include its required runtime dependencies.
+Require PHP 8.1 or later.
+Use the current scssphp output-style and file-compilation APIs.
+Fix PHP 8.4 deprecations from the previous scssphp release.
+Fix CVE-2024-5600: require administrator capability and a valid nonce for settings import, and validate imported options and values.
+Require administrator capability and a valid nonce for settings export and advanced-path updates.
+Escape saved path values in the settings page and constrain compiler paths to the WordPress installation.
+Fix notices from missing fields, empty directories, and admin notice callbacks.
 
 = 1.3.10 =
 Upgrade SCSSPHP to 1.11.0, which includes:

@@ -16,8 +16,9 @@
  * Plugin Name:       Happy SCSS Compiler - Compile SCSS to CSS automatically
  * Plugin URI:
  * Description:       Compile your SCSS code to CSS automatically, and choose when and how to compile.
- * Version:           1.3.10
- * Author:            Happy Monkey
+ * Version:           2.0 (KI FIXED from 1.3.10)
+ * Requires PHP:      8.1
+ * Author:            ChatGPT (org. Happy Monkey)
  * Author URI:        https://mkey.fr
  * License:           GPL-2.0+
  * License URI:       http://www.gnu.org/licenses/gpl-2.0.txt
